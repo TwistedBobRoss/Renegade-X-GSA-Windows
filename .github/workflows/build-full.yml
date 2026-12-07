@@ -1,4 +1,4 @@
-name: Build Renegade X Core 20 Windows Image
+name: Build Renegade X Full 47 Windows Image
 
 on:
   workflow_dispatch:
@@ -7,14 +7,18 @@ on:
         description: "GitHub release containing renx-core20-payload.zip parts"
         required: true
         default: "renx-core20-1.2.1109-maps-r2"
+      optional_maps_release:
+        description: "GitHub release containing the three optional map archives"
+        required: true
+        default: "renx-optional-maps-1.2.1109-maps-r2"
       image_tag:
         description: "Full container image tag to publish"
         required: true
-        default: "1.2.1109-core20-ltsc2022-votefix-maps-r2"
+        default: "1.2.1109-full47-ltsc2022-votefix-r3"
       rolling_tag:
         description: "Optional rolling image tag to also publish"
         required: false
-        default: "stable-core20-ltsc2022"
+        default: "stable-full47-ltsc2022"
 
 permissions:
   contents: read
@@ -23,7 +27,7 @@ permissions:
 jobs:
   build:
     runs-on: windows-2022
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -50,7 +54,7 @@ jobs:
             throw "Docker daemon did not become ready within three minutes."
           }
 
-      - name: Download core payload parts
+      - name: Assemble full 47-map payload
         shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}
@@ -61,14 +65,15 @@ jobs:
           function Invoke-GhDownloadWithRetry {
             param(
               [string]$Pattern,
-              [string]$Destination
+              [string]$Destination,
+              [string]$ReleaseTag
             )
 
             $targetPath = Join-Path $Destination $Pattern
             for ($attempt = 1; $attempt -le 5; $attempt++) {
               Remove-Item -LiteralPath $targetPath -Force -ErrorAction SilentlyContinue
               Write-Host "Downloading $Pattern (attempt $attempt of 5)"
-              gh release download "${{ inputs.payload_release }}" `
+              gh release download $ReleaseTag `
                 --repo "${{ github.repository }}" `
                 --pattern $Pattern `
                 --dir $Destination
@@ -83,7 +88,7 @@ jobs:
             throw "Failed to download release asset after retries: $Pattern"
           }
 
-          $manifestAsset = Invoke-GhDownloadWithRetry "renx-tiered-payload-manifest.json" $download
+          $manifestAsset = Invoke-GhDownloadWithRetry "renx-tiered-payload-manifest.json" $download "${{ inputs.payload_release }}"
           $manifest = Get-Content -Raw -LiteralPath $manifestAsset.FullName | ConvertFrom-Json
           $expectedParts = @($manifest.core_parts | Sort-Object name)
           if ($expectedParts.Count -lt 1) {
@@ -92,7 +97,7 @@ jobs:
 
           $parts = @()
           foreach ($part in $expectedParts) {
-            $asset = Invoke-GhDownloadWithRetry $part.name $download
+            $asset = Invoke-GhDownloadWithRetry $part.name $download "${{ inputs.payload_release }}"
             $hash = (Get-FileHash -LiteralPath $asset.FullName -Algorithm SHA256).Hash
             if ($hash -ne $part.sha256) {
               throw "Hash mismatch for $($part.name). Expected $($part.sha256), got $hash."
@@ -123,14 +128,34 @@ jobs:
 
           New-Item -ItemType Directory -Force -Path payload-runtime | Out-Null
           Expand-Archive -LiteralPath $zip -DestinationPath payload-runtime -Force
+
+          $optionalDownload = Join-Path $env:RUNNER_TEMP "renx-optional-maps"
+          New-Item -ItemType Directory -Force -Path $optionalDownload | Out-Null
+          $optionalArchives = @($manifest.optional_archives | Sort-Object name)
+          if ($optionalArchives.Count -ne 3) {
+            throw "Payload manifest must list exactly three optional map archives; found $($optionalArchives.Count)."
+          }
+          foreach ($archive in $optionalArchives) {
+            $asset = Invoke-GhDownloadWithRetry $archive.name $optionalDownload "${{ inputs.optional_maps_release }}"
+            $hash = (Get-FileHash -LiteralPath $asset.FullName -Algorithm SHA256).Hash
+            if ($hash -ne $archive.sha256) {
+              throw "Hash mismatch for $($archive.name). Expected $($archive.sha256), got $hash."
+            }
+            if ($asset.Length -ne [int64]$archive.bytes) {
+              throw "Size mismatch for $($archive.name). Expected $($archive.bytes), got $($asset.Length)."
+            }
+            Expand-Archive -LiteralPath $asset.FullName -DestinationPath payload-runtime -Force
+          }
+
           Remove-Item -LiteralPath $download, $zip -Recurse -Force
+          Remove-Item -LiteralPath $optionalDownload -Recurse -Force
 
           if (-not (Test-Path payload-runtime/Binaries/Win64/UDK.exe)) {
-            throw "Extracted core payload is missing UDK.exe."
+            throw "Extracted full payload is missing UDK.exe."
           }
           $maps = @(Get-ChildItem payload-runtime/UDKGame/CookedPC/Maps/RenX -Filter "*.udk" -File)
-          if ($maps.Count -ne 20) {
-            throw "Expected 20 core map files, found $($maps.Count)."
+          if ($maps.Count -ne 47) {
+            throw "Expected 47 map files in the full payload, found $($maps.Count)."
           }
 
       - name: Log in to GHCR
@@ -140,7 +165,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build full core image
+      - name: Build full 47-map image
         shell: powershell
         run: |
           $repo = "${{ github.repository }}".ToLowerInvariant()
@@ -182,12 +207,17 @@ jobs:
             "SurrenderDisabledTime=654",
             "bAdminsStartMapVote=true",
             "bBotVotesDisabled=true",
-            "bRemoveVariantMapsInVoteList=false"
+            "bRemoveVariantMapsInVoteList=false",
+            "bUsePedestal=false",
+            "MinPlayersForNukes=10",
+            "!MapsWithPlayerNumLimits=ClearArray",
+            'MapsWithPlayerNumLimits=(MapName="CNC-Field",MapMinPlayers=0,MapMaxPlayers=20)',
+            'MapsWithPlayerNumLimits=(MapName="CNC-Walls",MapMinPlayers=21,MapMaxPlayers=64)'
           )
 
           docker run -d --name $name `
             -v "${hostData}:C:\renx-data" `
-            -e RENX_SERVER_NAME="Core 20 Smoke Test" `
+            -e RENX_SERVER_NAME="Full 47 Smoke Test" `
             -e RENX_MAP="CNC-Field" `
             -e RENX_MAX_PLAYERS="2" `
             -e RENX_GAME_PORT="7777" `
@@ -227,8 +257,13 @@ jobs:
             $runtimeName = $runtimeName.Trim()
             $defaultName = $defaultName.Trim()
 
-            if ($runtimeName -ne "Core 20 Smoke Test" -or $defaultName -ne "Core 20 Smoke Test") {
+            if ($runtimeName -ne "Full 47 Smoke Test" -or $defaultName -ne "Full 47 Smoke Test") {
               throw "Renegade X INI identity check failed. Runtime='$runtimeName'; Default='$defaultName'."
+            }
+
+            $mapCount = docker exec $name powershell -NoProfile -Command "@(Get-ChildItem -LiteralPath 'C:\renx-data\ServerFiles\UDKGame\CookedPC\Maps\RenX' -Filter '*.udk' -File).Count" | Out-String
+            if ($mapCount.Trim() -ne "47") {
+              throw "Full image map-count check failed. Expected 47, got '$($mapCount.Trim())'."
             }
 
             $runtimeTimeLimit = docker exec $name powershell -NoProfile -Command "(Select-String -LiteralPath 'C:\renx-data\ServerFiles\UDKGame\Config\UDKRenegadeX.ini' -Pattern '^TimeLimit=(.*)$').Matches.Groups[1].Value" | Out-String
@@ -254,6 +289,8 @@ jobs:
               bAdminsStartMapVote = "true"
               bBotVotesDisabled = "true"
               bRemoveVariantMapsInVoteList = "false"
+              bUsePedestal = "false"
+              MinPlayersForNukes = "10"
             }
             foreach ($target in @("C:\renx-data\ServerFiles\UDKGame\Config\UDKRenegadeX.ini", "C:\renx-data\ServerFiles\UDKGame\Config\DefaultRenegadeX.ini")) {
               foreach ($key in $checks.Keys) {
@@ -262,6 +299,14 @@ jobs:
                 if ($actual -ne $checks[$key]) {
                   throw "INI vote check failed for $key in $target. Expected '$($checks[$key])', got '$actual'."
                 }
+              }
+            }
+
+            foreach ($target in @("C:\renx-data\ServerFiles\UDKGame\Config\UDKRenegadeX.ini", "C:\renx-data\ServerFiles\UDKGame\Config\DefaultRenegadeX.ini")) {
+              $limitCount = docker exec $name powershell -NoProfile -Command "@(Select-String -LiteralPath '$target' -Pattern '^\+?MapsWithPlayerNumLimits=').Count" | Out-String
+              $limitContent = docker exec $name powershell -NoProfile -Command "Get-Content -Raw -LiteralPath '$target'" | Out-String
+              if ($limitCount.Trim() -ne "2" -or $limitContent -notmatch 'MapName="CNC-Field"' -or $limitContent -notmatch 'MapName="CNC-Walls"') {
+                throw "Map player-limit array check failed for $target. Expected two preserved entries."
               }
             }
 
@@ -294,7 +339,7 @@ jobs:
             Remove-Item -LiteralPath $hostData -Recurse -Force -ErrorAction SilentlyContinue
           }
 
-      - name: Push full core image
+      - name: Push full 47-map image
         shell: powershell
         run: |
           $repo = "${{ github.repository }}".ToLowerInvariant()

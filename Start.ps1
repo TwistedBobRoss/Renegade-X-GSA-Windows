@@ -162,6 +162,136 @@ function Get-IniValueFromPaths {
     return $null
 }
 
+function Get-IniArraySetting {
+    param(
+        [string]$Path,
+        [string]$Section,
+        [string]$Key
+    )
+
+    if (-not (Test-Path -LiteralPath $Path)) {
+        return [pscustomobject]@{ Found = $false; Values = [string[]]@() }
+    }
+
+    $sectionPattern = '^\s*\[' + [regex]::Escape($Section) + '\]\s*$'
+    $anySectionPattern = '^\s*\[.+\]\s*$'
+    $keyPattern = '^\s*([!+\-]?)' + [regex]::Escape($Key) + '\s*=(.*)$'
+    $insideSection = $false
+    $found = $false
+    $values = [System.Collections.Generic.List[string]]::new()
+
+    foreach ($line in [System.IO.File]::ReadAllLines($Path)) {
+        if ($line -match $sectionPattern) {
+            $insideSection = $true
+            continue
+        }
+
+        if ($insideSection -and $line -match $anySectionPattern) {
+            break
+        }
+
+        if ($insideSection -and $line -match $keyPattern) {
+            $found = $true
+            $operator = $Matches[1]
+            $value = $Matches[2].Trim()
+            if ($operator -ne "!" -and $operator -ne "-" -and -not [string]::IsNullOrWhiteSpace($value)) {
+                $values.Add($value)
+            }
+        }
+    }
+
+    return [pscustomobject]@{
+        Found = $found
+        Values = [string[]]$values.ToArray()
+    }
+}
+
+function Get-IniArraySettingFromPaths {
+    param(
+        [string[]]$Paths,
+        [string]$Section,
+        [string]$Key
+    )
+
+    foreach ($path in $Paths) {
+        $setting = Get-IniArraySetting $path $Section $Key
+        if ($setting.Found) {
+            return $setting
+        }
+    }
+
+    return [pscustomobject]@{ Found = $false; Values = [string[]]@() }
+}
+
+function Set-IniArrayValues {
+    param(
+        [string]$Path,
+        [string]$Section,
+        [string]$Key,
+        [string[]]$Values,
+        [switch]$DefaultConfig
+    )
+
+    if (-not (Test-Path -LiteralPath $Path)) {
+        New-Item -ItemType File -Force -Path $Path | Out-Null
+    }
+
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $lines.AddRange([System.IO.File]::ReadAllLines($Path))
+    $sectionPattern = '^\s*\[' + [regex]::Escape($Section) + '\]\s*$'
+    $anySectionPattern = '^\s*\[.+\]\s*$'
+    $keyPattern = '^\s*[!+\-]?' + [regex]::Escape($Key) + '\s*='
+
+    $sectionIndex = -1
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match $sectionPattern) {
+            $sectionIndex = $i
+            break
+        }
+    }
+
+    if ($sectionIndex -lt 0) {
+        $lines.Add("")
+        $lines.Add("[$Section]")
+        $sectionIndex = $lines.Count - 1
+    }
+
+    $matchingIndexes = [System.Collections.Generic.List[int]]::new()
+    for ($i = $sectionIndex + 1; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match $anySectionPattern) {
+            break
+        }
+
+        if ($lines[$i] -match $keyPattern) {
+            $matchingIndexes.Add($i)
+        }
+    }
+
+    for ($i = $matchingIndexes.Count - 1; $i -ge 0; $i--) {
+        $lines.RemoveAt($matchingIndexes[$i])
+    }
+
+    $insertIndex = $lines.Count
+    for ($i = $sectionIndex + 1; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match $anySectionPattern) {
+            $insertIndex = $i
+            break
+        }
+    }
+
+    $entries = [System.Collections.Generic.List[string]]::new()
+    $entries.Add("!$Key=ClearArray")
+    $prefix = if ($DefaultConfig) { "+" } else { "" }
+    foreach ($value in @($Values)) {
+        if (-not [string]::IsNullOrWhiteSpace($value)) {
+            $entries.Add("$prefix$Key=$($value.Trim())")
+        }
+    }
+    $lines.InsertRange($insertIndex, $entries)
+
+    [System.IO.File]::WriteAllLines($Path, $lines)
+}
+
 function Get-FirstEnvironmentSetting {
     param(
         [string[]]$Names,
@@ -961,6 +1091,8 @@ $dmTimeLimit = Get-Setting "RENX_DM_TIME_LIMIT" "20"
 $buildingsRevive = Get-BoolSetting "RENX_BUILDINGS_REVIVE" "true"
 $enableAirdrops = Get-BoolSetting "RENX_ENABLE_AIRDROPS" "false"
 $teamMode = Get-Setting "RENX_TEAM_MODE" "6"
+$usePedestal = Get-BoolSetting "RENX_USE_PEDESTAL" "true"
+$minPlayersForNukes = Get-Setting "RENX_MIN_PLAYERS_FOR_NUKES" "0"
 $maxMapVoteSize = Get-Setting "RENX_MAX_MAP_VOTE_SIZE" (Get-Setting "RENX_VOTE_MAX_CHOICES" "5")
 $recentMapsToExclude = Get-Setting "RENX_RECENT_MAPS_TO_EXCLUDE" (Get-Setting "RENX_VOTE_RECENT_EXCLUDE" "5")
 $mapVoteTime = Get-Setting "RENX_VOTE_DURATION" "35"
@@ -1050,6 +1182,8 @@ $dmTimeLimit = Get-IniPreferredSetting $renegadeXIniSources "RenX_Game.Rx_Game" 
 $buildingsRevive = Get-IniPreferredBoolSetting $renegadeXIniSources "RenX_Game.Rx_Game" "bBuildingsRevive" @("RENX_BUILDINGS_REVIVE") $buildingsRevive
 $enableAirdrops = Get-IniPreferredBoolSetting $renegadeXIniSources "RenX_Game.Rx_Game" "bEnableAirdrops" @("RENX_ENABLE_AIRDROPS") $enableAirdrops
 $teamMode = Get-IniPreferredSetting $renegadeXIniSources "RenX_Game.Rx_Game" "TeamMode" @("RENX_TEAM_MODE") $teamMode
+$usePedestal = Get-IniPreferredBoolSetting $renegadeXIniSources "RenX_Game.Rx_Game" "bUsePedestal" @("RENX_USE_PEDESTAL") $usePedestal
+$minPlayersForNukes = Get-IniPreferredSetting $renegadeXIniSources "RenX_Game.Rx_Game" "MinPlayersForNukes" @("RENX_MIN_PLAYERS_FOR_NUKES") $minPlayersForNukes
 $surrenderLength = Get-IniPreferredSetting $renegadeXIniSources "RenX_Game.Rx_Game" "SurrenderLength" @("RENX_CNC_SURRENDER_LENGTH") $surrenderLength
 $surrenderDisabledTime = Get-IniPreferredSetting $renegadeXIniSources "RenX_Game.Rx_Game" "SurrenderDisabledTime" @("RENX_CNC_SURRENDER_LOCKOUT") $surrenderDisabledTime
 $spawnCrates = Get-IniPreferredBoolSetting $renegadeXIniSources "RenX_Game.Rx_Game" "SpawnCrates" @("RENX_SPAWN_CRATES") $spawnCrates
@@ -1107,6 +1241,7 @@ $normalVoteSources = @($udkRenegadeX, $runtimeRenegadeX, $defaultRenegadeX)
 $survivalVoteSources = @($udkSurvival, $runtimeSurvival, $defaultSurvival)
 $voteSection = if ($isSurvivalMode) { "RenX_Coop.Rx_Game_Survival" } else { "RenX_Game.Rx_Game" }
 $voteSources = if ($isSurvivalMode) { $survivalVoteSources } else { $normalVoteSources }
+$mapPlayerLimitSetting = Get-IniArraySettingFromPaths $normalVoteSources "RenX_Game.Rx_Game" "MapsWithPlayerNumLimits"
 
 $fixedMapRotation = Get-IniPreferredBoolSetting $voteSources $voteSection "bFixedMapRotation" @("RENX_FIXED_MAP_ROTATION", "RENX_VOTE_FIXED_ROTATION") $fixedMapRotation
 $maxMapVoteSize = Get-IniPreferredSetting $voteSources $voteSection "MaxMapVoteSize" @("RENX_MAX_MAP_VOTE_SIZE", "RENX_VOTE_MAX_CHOICES") $maxMapVoteSize
@@ -1169,9 +1304,14 @@ Set-IniValue $udkRenegadeX "RenX_Game.Rx_Game" "DMModeTimeLimit" $dmTimeLimit
 Set-IniValue $udkRenegadeX "RenX_Game.Rx_Game" "bBuildingsRevive" $buildingsRevive
 Set-IniValue $udkRenegadeX "RenX_Game.Rx_Game" "bEnableAirdrops" $enableAirdrops
 Set-IniValue $udkRenegadeX "RenX_Game.Rx_Game" "TeamMode" $teamMode
+Set-IniValue $udkRenegadeX "RenX_Game.Rx_Game" "bUsePedestal" $usePedestal
+Set-IniValue $udkRenegadeX "RenX_Game.Rx_Game" "MinPlayersForNukes" $minPlayersForNukes
 Set-IniValue $udkRenegadeX "RenX_Game.Rx_Game" "SurrenderLength" $surrenderLength
 Set-IniValue $udkRenegadeX "RenX_Game.Rx_Game" "SurrenderDisabledTime" $surrenderDisabledTime
 Set-IniSectionValues $udkRenegadeX "RenX_Game.Rx_Game" $voteSettings
+if ($mapPlayerLimitSetting.Found) {
+    Set-IniArrayValues $udkRenegadeX "RenX_Game.Rx_Game" "MapsWithPlayerNumLimits" $mapPlayerLimitSetting.Values
+}
 Set-IniValue $udkRenegadeX "RenX_Game.Rx_Game" "SpawnCrates" $spawnCrates
 Set-IniValue $udkRenegadeX "RenX_Game.Rx_Game" "NodDifficulty" $nodBotDifficulty
 Set-IniValue $udkRenegadeX "RenX_Game.Rx_Game" "GDIDifficulty" $gdiBotDifficulty
@@ -1216,9 +1356,16 @@ foreach ($renegadeXTarget in @($runtimeRenegadeX, $defaultRenegadeX)) {
     Set-IniValue $renegadeXTarget "RenX_Game.Rx_Game" "DMModeTimeLimit" $dmTimeLimit
     Set-IniValue $renegadeXTarget "RenX_Game.Rx_Game" "bBuildingsRevive" $buildingsRevive
     Set-IniValue $renegadeXTarget "RenX_Game.Rx_Game" "bEnableAirdrops" $enableAirdrops
+    Set-IniValue $renegadeXTarget "RenX_Game.Rx_Game" "bUsePedestal" $usePedestal
+    Set-IniValue $renegadeXTarget "RenX_Game.Rx_Game" "MinPlayersForNukes" $minPlayersForNukes
     Set-IniValue $renegadeXTarget "RenX_Game.Rx_Game" "SurrenderLength" $surrenderLength
     Set-IniValue $renegadeXTarget "RenX_Game.Rx_Game" "SurrenderDisabledTime" $surrenderDisabledTime
     Set-IniSectionValues $renegadeXTarget "RenX_Game.Rx_Game" $voteSettings
+}
+
+if ($mapPlayerLimitSetting.Found) {
+    Set-IniArrayValues $runtimeRenegadeX "RenX_Game.Rx_Game" "MapsWithPlayerNumLimits" $mapPlayerLimitSetting.Values
+    Set-IniArrayValues $defaultRenegadeX "RenX_Game.Rx_Game" "MapsWithPlayerNumLimits" $mapPlayerLimitSetting.Values -DefaultConfig
 }
 
 if ($isSurvivalMode) {
@@ -1243,6 +1390,23 @@ if ($runtimeTimeLimit -ne $timeLimit -or $runtimeCncTimeLimit -ne $cncTimeLimit 
     throw "Renegade X time-limit configuration validation failed. Runtime='$runtimeTimeLimit/$runtimeCncTimeLimit'; Default='$defaultTimeLimit/$defaultCncTimeLimit'; Expected='$timeLimit/$cncTimeLimit'."
 }
 Write-Host "Verified Renegade X time limits in runtime and default INI files: TimeLimit=$timeLimit; CnCModeTimeLimit=$cncTimeLimit"
+
+if ($mapPlayerLimitSetting.Found) {
+    $runtimeMapPlayerLimits = Get-IniArraySetting $runtimeRenegadeX "RenX_Game.Rx_Game" "MapsWithPlayerNumLimits"
+    $defaultMapPlayerLimits = Get-IniArraySetting $defaultRenegadeX "RenX_Game.Rx_Game" "MapsWithPlayerNumLimits"
+    $expectedMapPlayerLimits = @($mapPlayerLimitSetting.Values) -join "`n"
+    $runtimeMapPlayerLimitText = @($runtimeMapPlayerLimits.Values) -join "`n"
+    $defaultMapPlayerLimitText = @($defaultMapPlayerLimits.Values) -join "`n"
+    if (
+        -not $runtimeMapPlayerLimits.Found -or
+        -not $defaultMapPlayerLimits.Found -or
+        $runtimeMapPlayerLimitText -ne $expectedMapPlayerLimits -or
+        $defaultMapPlayerLimitText -ne $expectedMapPlayerLimits
+    ) {
+        throw "Renegade X map player-limit array validation failed. Expected $(@($mapPlayerLimitSetting.Values).Count) entries; runtime has $(@($runtimeMapPlayerLimits.Values).Count); default has $(@($defaultMapPlayerLimits.Values).Count)."
+    }
+    Write-Host "Verified MapsWithPlayerNumLimits in runtime and default INI files: $(@($mapPlayerLimitSetting.Values).Count) entries"
+}
 
 if ($installOptionalMapPack1) {
     Invoke-CustomContentDownloads $optionalMapPack1Url $optionalMapDir $refreshContentDownloads "optional map pack 1"
