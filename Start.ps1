@@ -228,8 +228,7 @@ function Set-IniArrayValues {
         [string]$Path,
         [string]$Section,
         [string]$Key,
-        [string[]]$Values,
-        [switch]$DefaultConfig
+        [string[]]$Values
     )
 
     if (-not (Test-Path -LiteralPath $Path)) {
@@ -281,10 +280,9 @@ function Set-IniArrayValues {
 
     $entries = [System.Collections.Generic.List[string]]::new()
     $entries.Add("!$Key=ClearArray")
-    $prefix = if ($DefaultConfig) { "+" } else { "" }
     foreach ($value in @($Values)) {
         if (-not [string]::IsNullOrWhiteSpace($value)) {
-            $entries.Add("$prefix$Key=$($value.Trim())")
+            $entries.Add("$Key=$($value.Trim())")
         }
     }
     $lines.InsertRange($insertIndex, $entries)
@@ -1123,6 +1121,7 @@ if ($marathonMode) {
 $installConfigDir = Join-Path $root "UDKGame\Config"
 $configDir = Join-Path $dataRoot "Config"
 Import-GsaRuntimeConfig $installConfigDir $configDir
+$hadPersistentEngineConfig = Test-Path -LiteralPath (Join-Path $configDir "UDKEngine.ini")
 
 Install-SeedRuntime $seedRoot $root $bootstrapRoot
 Install-ServerPayload $serverPayloadUrls $root $dataRoot $bootstrapRoot $refreshServerPayload
@@ -1202,7 +1201,12 @@ if ($marathonMode) {
     $enableAirdrops = "true"
 }
 
-$iniLocalMap = Get-IniValueFromPaths @($udkEngine, $runtimeEngine, $defaultEngine) "URL" "LocalMap"
+$iniLocalMap = if ($hadPersistentEngineConfig) {
+    Get-IniValue $udkEngine "URL" "LocalMap"
+}
+else {
+    $null
+}
 if (-not [string]::IsNullOrWhiteSpace($iniLocalMap)) {
     $iniMapName = [System.IO.Path]::GetFileNameWithoutExtension($iniLocalMap.Trim().Trim('"'))
     if (-not [string]::IsNullOrWhiteSpace($iniMapName)) {
@@ -1365,7 +1369,7 @@ foreach ($renegadeXTarget in @($runtimeRenegadeX, $defaultRenegadeX)) {
 
 if ($mapPlayerLimitSetting.Found) {
     Set-IniArrayValues $runtimeRenegadeX "RenX_Game.Rx_Game" "MapsWithPlayerNumLimits" $mapPlayerLimitSetting.Values
-    Set-IniArrayValues $defaultRenegadeX "RenX_Game.Rx_Game" "MapsWithPlayerNumLimits" $mapPlayerLimitSetting.Values -DefaultConfig
+    Set-IniArrayValues $defaultRenegadeX "RenX_Game.Rx_Game" "MapsWithPlayerNumLimits" $mapPlayerLimitSetting.Values
 }
 
 if ($isSurvivalMode) {

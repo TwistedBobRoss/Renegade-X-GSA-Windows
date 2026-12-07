@@ -306,7 +306,8 @@ jobs:
               $limitCount = docker exec $name powershell -NoProfile -Command "@(Select-String -LiteralPath '$target' -Pattern '^\+?MapsWithPlayerNumLimits=').Count" | Out-String
               $limitContent = docker exec $name powershell -NoProfile -Command "Get-Content -Raw -LiteralPath '$target'" | Out-String
               if ($limitCount.Trim() -ne "2" -or $limitContent -notmatch 'MapName="CNC-Field"' -or $limitContent -notmatch 'MapName="CNC-Walls"') {
-                throw "Map player-limit array check failed for $target. Expected two preserved entries."
+                $limitLines = docker exec $name powershell -NoProfile -Command "(Select-String -LiteralPath '$target' -Pattern 'MapsWithPlayerNumLimits=').Line" | Out-String
+                throw "Map player-limit array check failed for $target. Expected two preserved entries, found '$($limitCount.Trim())'. Lines: $limitLines"
               }
             }
 
@@ -326,6 +327,7 @@ jobs:
 
             if (
               $gameLog -notmatch "bIsLanMatch=false" -or
+              $gameLog -notmatch "LoadMap: CNC-Field" -or
               $gameLog -notmatch "-port=7777" -or
               $gameLog -notmatch "-QueryPort=27015" -or
               $gameLog -notmatch "-ini:UDKEngine:HardwareSurvey.LastSurveyVersion=12791" -or
@@ -333,6 +335,13 @@ jobs:
             ) {
               throw "Renegade X game log did not confirm internet mode, assigned ports, and the headless hardware-survey override, or still contains the unsafe command-line server-name override."
             }
+          }
+          catch {
+            docker logs --tail 300 $name
+            foreach ($target in @("C:\renx-data\ServerFiles\UDKGame\Config\UDKRenegadeX.ini", "C:\renx-data\ServerFiles\UDKGame\Config\DefaultRenegadeX.ini")) {
+              docker exec $name powershell -NoProfile -Command "if (Test-Path -LiteralPath '$target') { Write-Host '--- $target'; (Select-String -LiteralPath '$target' -Pattern 'MapsWithPlayerNumLimits=|bUsePedestal=|MinPlayersForNukes=').Line }"
+            }
+            throw
           }
           finally {
             docker rm -f $name | Out-Null
