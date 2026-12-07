@@ -2,6 +2,19 @@
 
 All notable changes to the Renegade X GameServerApp Windows blueprint are tracked here.
 
+## 1.8.0 - 2026-12-07
+
+### Changed
+
+- Reworked the full-image workflow to merge the 20-map core payload and all three additional archives into one immutable 47-map Windows image.
+- Pinned the GSA blueprint to `1.2.1109-full47-ltsc2022-votefix-r3`; optional map downloads are no longer required by the current image.
+- Added blueprint controls for `bUsePedestal` and `MinPlayersForNukes`.
+
+### Fixed
+
+- Preserved repeated `MapsWithPlayerNumLimits` entries from the editable persistent INI and synchronized them into both runtime and default Renegade X configs.
+- Extended the image smoke test to verify 47 installed maps, array-style player limits, vote settings, beacon-pedestal behavior, and the nuke player threshold.
+
 ## 1.7.6 - 2026-11-25
 
 ### Changed

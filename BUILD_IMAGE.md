@@ -34,12 +34,12 @@ If you want to host the runtime zip parts on this repository's GitHub Releases, 
 .\scripts\Publish-RenXPayloadAndBuild.ps1 `
   -PayloadPartsDir ".\payload-parts" `
   -PayloadReleaseTag "renx-core20-1.2.1109-maps-r2" `
-  -ImageTag "1.2.1109-core20-ltsc2022-votefix-maps-r2"
+  -ImageTag "1.2.1109-ltsc2022-r1"
 ```
 
 The script uploads the payload release assets, dispatches the bootstrap image workflow, and prints release download URLs that can be pasted into GSA's `Server Payload URLs` field.
 
-For the full 20-map GSA image, run `Build Renegade X Core 20 Windows Image` with the core payload release tag and a new versioned image tag. After the build and smoke test pass, update the public blueprint to that exact tag and reinstall each GSA server manually.
+For the complete GSA image, run `Build Renegade X Full 47 Windows Image`. The workflow verifies and merges the core payload release with all three archives from `renx-optional-maps-1.2.1109-maps-r2`, then proves that 47 maps are present before publishing. After the build and smoke test pass, update the public blueprint to the exact immutable image tag and reinstall each GSA server manually.
 
 The server does not check a release manifest or update itself during startup. This keeps installation deterministic and makes the image tag the authoritative Renegade X version.
 

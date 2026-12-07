@@ -12,7 +12,7 @@ This project packages a tested Renegade X `1.2.1109` headless runtime, persisten
 - Game developer: **Totem Arts**
 - Project type: unofficial community hosting integration
 - Host operating system: Windows Server 2022 with Windows containers
-- Blueprint image: `ghcr.io/twistedbobross/renegade-x-gsa-windows:1.2.1109-core20-ltsc2022-votefix-maps-r2`
+- Blueprint image: `ghcr.io/twistedbobross/renegade-x-gsa-windows:1.2.1109-full47-ltsc2022-votefix-r3`
 - Raw blueprint: [renegade-x-gsa-windows.json](https://raw.githubusercontent.com/TwistedBobRoss/Renegade-X-GSA-Windows/main/blueprints/renegade-x-gsa-windows.json)
 - Repository: [TwistedBobRoss/Renegade-X-GSA-Windows](https://github.com/TwistedBobRoss/Renegade-X-GSA-Windows)
 - Release notes: [CHANGELOG.md](CHANGELOG.md)
@@ -23,8 +23,8 @@ Renegade X remains the property of Totem Arts. This repository does not claim ow
 
 - Prebuilt Windows Server 2022 container
 - GameServerApp blueprint with automatic port allocation
-- Tested 20-map core runtime
-- Three optional map packs containing 27 additional maps
+- Tested 47-map runtime rebuilt from the current Renegade X 1.2.1109 client files
+- Legacy optional-map download controls for compatibility with older core-only images
 - Standard Command & Conquer and Defense Survival launch profiles
 - Editable normal INI configuration files
 - Persistent server files, configs, custom content, payload cache, and logs
@@ -45,7 +45,7 @@ Renegade X remains the property of Totem Arts. This repository does not claim ow
 - Enough disk space for the Windows image, persistent runtime, maps, and Docker layers
 - Public UDP ports when hosting an internet server
 
-The full image includes a 20-map core runtime. The first pull can take time because Windows container layers are large even though the running server uses comparatively little memory.
+The full image includes all 47 packaged maps. The first pull can take time because Windows container layers and the complete Renegade X runtime are large even though the running server uses comparatively little memory.
 
 ## GameServerApp Installation
 
@@ -116,9 +116,11 @@ Changing the image tag, Docker environment variables, mounts, or blueprint direc
 
 Do not wipe `renx-data` unless you intentionally want to remove the server runtime, configs, maps, downloads, and logs.
 
+When upgrading from a core-only image, stop the server and back up the persistent mount before recreating the container. If GSA retains `ServerFiles`, move that directory out of the mount before the first start: the launcher skips seeding when it finds an existing valid runtime. Keep `Config` and `Logs`. Turn off the legacy optional-map downloads and move any old `CustomContent\_OptionalMaps` cache out of the mount so startup cannot copy old maps over the baked versions. Review other custom content for intentional stock-map overrides.
+
 Runtime auto-update is intentionally disabled. Official Renegade X updates are packaged into a new versioned image, the blueprint is updated to that exact tag, and each GSA server is reinstalled manually.
 
-The blueprint pins the tested `1.2.1109-core20-ltsc2022-votefix-maps-r2` image. It contains the RenX 1.2.1109 runtime with all 47 maps rebuilt from the current installed client files and does not contact an update manifest during startup.
+The blueprint pins the tested `1.2.1109-full47-ltsc2022-votefix-r3` image. It contains the RenX 1.2.1109 runtime with all 47 maps rebuilt from the current installed client files and does not contact an update manifest during startup.
 
 Map voting and rotation settings are still mirrored into the runtime/default INIs before launch. For the GSA-facing blueprint, the map and vote controls are restored to the older working template shape while the newer launcher keeps `UDKMapList.ini` aligned during startup.
 
@@ -148,13 +150,13 @@ ServerName={gameserver.list_name}
 GSA static image:
 
 ```text
-ghcr.io/twistedbobross/renegade-x-gsa-windows:1.2.1109-core20-ltsc2022-votefix-maps-r2
+ghcr.io/twistedbobross/renegade-x-gsa-windows:1.2.1109-full47-ltsc2022-votefix-r3
 ```
 
 Rolling static alias:
 
 ```text
-ghcr.io/twistedbobross/renegade-x-gsa-windows:stable-core20-ltsc2022
+ghcr.io/twistedbobross/renegade-x-gsa-windows:stable-full47-ltsc2022
 ```
 
 This image is based on the last known GSA-installable Windows Server 2022 image, replaces its baked runtime with RenX 1.2.1109, and applies the INI-first map/vote corrections. Future game releases require a new image build and manual GSA reinstall.
@@ -208,7 +210,7 @@ Keep the assigned query port exposed because the game configuration and online s
 
 ## Included Maps
 
-The core image contains 18 playable maps and two required frontend maps:
+The full image contains the following 18 original playable maps and two required frontend maps:
 
 ```text
 CNC-Canyon
@@ -233,7 +235,7 @@ RenX-FrontEndMap
 RenX-MenuMap
 ```
 
-### Optional Map Pack 1
+### Additional Map Archive 1
 
 Approximately 616 MiB:
 
@@ -249,7 +251,7 @@ CNC-Reservoir_Winter
 CNC-Tomb
 ```
 
-### Optional Map Pack 2
+### Additional Map Archive 2
 
 Approximately 648 MiB:
 
@@ -265,7 +267,7 @@ CNC-Outposts
 CNC-Reservoir
 ```
 
-### Optional Map Pack 3
+### Additional Map Archive 3
 
 Approximately 637 MiB:
 
@@ -281,7 +283,7 @@ CNC-Uphill
 CNC-Walls_Winter
 ```
 
-Each pack can be enabled independently. Downloads are cached. Turning a pack off later does not delete files already installed.
+All three additional archives are merged into the current 47-map image during the GitHub build. The optional-pack blueprint controls remain for older core-only images and custom recovery; they are not required with the pinned full image.
 
 ## Custom Maps And Mutators
 
@@ -340,7 +342,7 @@ At startup the wrapper:
 1. Installs or validates the persistent runtime.
 2. Initializes any missing persistent runtime INIs under `C:\renx-data\Config`.
 3. Applies the essential GSA values for identity, slots, ports, RCON password, and update sources.
-4. Preserves INI-first map voting/rotation values and syncs `GameSpecificMapCycles` with `UDKMapList.ini`.
+4. Preserves INI-first map voting/rotation values, including repeated `MapsWithPlayerNumLimits` entries, and syncs `GameSpecificMapCycles` with `UDKMapList.ini`.
 5. Copies persistent configs into `ServerFiles\UDKGame\Config`.
 6. Mirrors managed values into runtime/default INIs.
 7. Installs optional maps and custom content.
@@ -348,9 +350,20 @@ At startup the wrapper:
 
 Persistent INI values win for map voting, rotation, and common gameplay settings after the files exist. GSA continues to supply server identity, slot limit, ports, and update source values.
 
+Player-count map restrictions use UE3 array syntax in the GSA-exposed `UDKRenegadeX.ini`:
+
+```ini
+[RenX_Game.Rx_Game]
+!MapsWithPlayerNumLimits=ClearArray
+MapsWithPlayerNumLimits=(MapName="CNC-Field",MapMinPlayers=0,MapMaxPlayers=20)
+MapsWithPlayerNumLimits=(MapName="CNC-Walls",MapMinPlayers=21,MapMaxPlayers=64)
+```
+
+On restart, the wrapper copies the complete array into both `UDKRenegadeX.ini` and `DefaultRenegadeX.ini` without collapsing repeated entries.
+
 ## GameServerApp Blueprint Defaults
 
-The current blueprint intentionally uses the last known GSA-installable template shape: four default INI files plus the restored map, vote, content, access, and networking controls. GSA supplies server name, slot limit, and ports; the update fields allow the newer launcher to check the release manifest at restart.
+The current blueprint intentionally uses the last known GSA-installable template shape: four default INI files plus the restored map, vote, content, access, and networking controls. GSA supplies server name, slot limit, and ports. The payload fields are recovery fallbacks only; the launcher does not check a release manifest or replace the game automatically at restart.
 
 To change maps, map voting, marathon timing, bots, Steam, web, RCON, or custom-content behavior, edit the matching INI and restart the server. The wrapper mirrors those INI values into the runtime/default game config before launch.
 
@@ -1053,6 +1066,8 @@ RENX_DM_TIME_LIMIT
 RENX_BUILDINGS_REVIVE
 RENX_ENABLE_AIRDROPS
 RENX_TEAM_MODE
+RENX_USE_PEDESTAL
+RENX_MIN_PLAYERS_FOR_NUKES
 RENX_MAX_MAP_VOTE_SIZE
 RENX_RECENT_MAPS_TO_EXCLUDE
 RENX_VOTE_FIXED_ROTATION
@@ -1099,14 +1114,14 @@ docker run -d --name renx-test `
   -e RENX_QUERY_PORT="27015" `
   -e RENX_LISTED="true" `
   -e RENX_TEAM_MODE="6" `
-  ghcr.io/twistedbobross/renegade-x-gsa-windows:1.2.1109-core20-ltsc2022-votefix-maps-r2
+  ghcr.io/twistedbobross/renegade-x-gsa-windows:1.2.1109-full47-ltsc2022-votefix-r3
 ```
 
 ## Troubleshooting
 
 ### First Pull Or Installation Takes A Long Time
 
-- The image contains Windows Server layers and the 20-map Renegade X runtime, so the first pull is large.
+- The image contains Windows Server layers and the complete 47-map Renegade X runtime, so the first pull is large.
 - Leave the installation running while Docker is downloading and extracting layers.
 - Confirm the host has enough free disk space for the image, Docker's layer cache, and `renx-data`.
 - Later installs are normally faster because Docker reuses cached layers.
@@ -1114,7 +1129,7 @@ docker run -d --name renx-test `
 ### Installation Fails Immediately
 
 - Confirm the host is running Windows Server 2022 with Docker set to Windows containers.
-- Confirm the blueprint image is `ghcr.io/twistedbobross/renegade-x-gsa-windows:1.2.1109-core20-ltsc2022-votefix-maps-r2`.
+- Confirm the blueprint image is `ghcr.io/twistedbobross/renegade-x-gsa-windows:1.2.1109-full47-ltsc2022-votefix-r3`.
 - Reinstall the server after changing the image tag, Docker environment variables, mounts, or port definitions.
 - Check the Docker container log for an image pull, mount, or Windows container compatibility error.
 
@@ -1173,6 +1188,7 @@ docker run -d --name renx-test `
 ### Config Changes Do Not Stick
 
 - Map/vote changes should be made in the GSA-exposed INIs under `\renx-data\Config`; restart the server after editing.
+- Keep every `MapsWithPlayerNumLimits` entry under `[RenX_Game.Rx_Game]`; the wrapper preserves the repeated array in both runtime and default INIs.
 - For startup-critical settings, remember GSA still controls server name, slot limit, ports, and RCON password.
 - Inside the container, those files appear under `C:\renx-data\Config`; do not edit only the runtime copy under `ServerFiles\UDKGame\Config`.
 - Recreate the container after changing image tags or Docker environment variables.
@@ -1180,7 +1196,7 @@ docker run -d --name renx-test `
 
 ### Marathon Mode Still Ends The Match
 
-- Use image `1.2.1109-core20-ltsc2022-votefix-maps-r2` or a newer versioned static image.
+- Use image `1.2.1109-full47-ltsc2022-votefix-r3` or a newer versioned static image.
 - Set `TimeLimit=0` and `CnCModeTimeLimit=0` in `UDKRenegadeX.ini`, then restart the server.
 - Confirm `\renx-data\Config\UDKRenegadeX.ini` contains `TimeLimit=0` and `CnCModeTimeLimit=0`.
 - If staying on an older image, edit `\renx-data\Config\UDKRenegadeX.ini` manually and restart; do not wipe `renx-data`.
@@ -1204,7 +1220,7 @@ docker run -d --name renx-test `
 
 ```text
 blueprints/renegade-x-gsa-windows.json  GameServerApp blueprint
-Dockerfile.full                         Core 20 Windows image definition
+Dockerfile.full                         Full 47-map Windows image definition
 Dockerfile                              Bootstrap image definition
 Start.ps1                               Runtime installer and startup wrapper
 LaunchRenegadeXServer.bat               Dedicated-server launcher
